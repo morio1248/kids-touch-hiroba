@@ -431,7 +431,9 @@ body.night {
   let ctx = null;
   let voicesPreloaded = false;
   let master = null;
-  const vol = () => (S.masterVol || 100) / 100;
+  // 基本の音量は、もとの半分。設定の 10〜100% はこの半分の音量に対する割合
+  const BASE_VOL = 0.5;
+  const vol = () => BASE_VOL * (S.masterVol || 100) / 100;
   // アプリ全体の音量。効果音・鳴き声・録音の声はすべて master を通す
   function setMasterVol() { if (master) master.gain.value = vol(); }
   function audio() {
@@ -1399,7 +1401,7 @@ body.night {
       <section class="sec">
         <h3>音</h3>
         <div class="row"><span class="lbl">アプリ全体の音量</span>${seg('masterVol', [[10, '10%'], [30, '30%'], [50, '50%'], [70, '70%'], [100, '100%']])}</div>
-        <p class="help">声・鳴き声・効果音・ねんねの音のすべてに効きます。スマホ本体の音量はそのままで、アプリの音だけを小さくします。</p>
+        <p class="help">声・鳴き声・効果音・ねんねの音のすべてに効きます。スマホ本体の音量はそのままで、アプリの音だけを小さくします。100%でも、はじめの音量の半分にしてあります。</p>
         ${sw('voice', '読み上げの声')}
         ${sw('voicePack', '春日部つむぎの声で話す（録音）')}
         <p class="help">オンにすると、ゲームの台詞を録音した声で話します。録音にない言葉や、オフのときは、スマホの読み上げを使います。声：VOICEVOX:春日部つむぎ</p>
