@@ -307,6 +307,8 @@ body.night {
 .voice-row { display: flex; gap: 8px; flex-wrap: wrap; }
 .voice-row select { flex: 1 1 200px; min-width: 0; min-height: 44px; border: 2px solid var(--line); border-radius: 12px; background: var(--card); color: var(--ink); font: inherit; font-size: 15px; padding: 6px 10px; }
 .try { border: 2px solid var(--line); background: var(--sun); color: var(--ink); font-size: 15px; font-weight: 700; border-radius: 999px; padding: 8px 16px; cursor: pointer; min-height: 44px; }
+.seg[data-path="masterVol"] { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); }
+.seg[data-path="masterVol"] button { padding: 8px 0; justify-content: center; font-variant-numeric: tabular-nums; }
 .reset { align-self: flex-start; border: 2px solid var(--line); background: var(--card); color: var(--ink-soft); font-size: 14px; border-radius: 999px; padding: 8px 16px; cursor: pointer; min-height: 44px; }
 
 /* hanamaru overlay */
@@ -384,7 +386,8 @@ body.night {
     q3: Object.assign(clone(PRESETS.normal), { quizType: 'mix', wait: 'normal' }),
     countMax: 5, countChoices: 3,
     shadowChoices: 3,
-    noiseType: 'pink', noiseVol: 'low', noiseTimer: 30
+    noiseType: 'pink', noiseVol: 'low', noiseTimer: 30,
+    masterVol: 100
   };
   let S = load();
   function fixQuiz(q, def) {
@@ -404,6 +407,7 @@ body.night {
     if (![1, 2, 3].includes(out.age)) out.age = 2;
     if (!NOISES.some(n => n.id === out.noiseType)) out.noiseType = 'pink';
     if (!['low', 'mid', 'high'].includes(out.noiseVol)) out.noiseVol = 'low';
+    if (![10, 30, 50, 70, 100].includes(out.masterVol)) out.masterVol = 100;
     if (![15, 30, 60, 0].includes(out.noiseTimer)) out.noiseTimer = 30;
     if (![6, 12, 16].includes(out.animalCount)) out.animalCount = 16;
     if (!['real', 'word', 'off'].includes(out.cryMode)) out.cryMode = 'real';
@@ -425,8 +429,18 @@ body.night {
   /* ---------- sound & voice ---------- */
   let ctx = null;
   let voicesPreloaded = false;
+  let master = null;
+  const vol = () => (S.masterVol || 100) / 100;
+  // アプリ全体の音量。効果音・鳴き声・録音の声はすべて master を通す
+  function setMasterVol() { if (master) master.gain.value = vol(); }
   function audio() {
-    try { if (!ctx) ctx = new (window.AudioContext || window.webkitAudioContext)(); if (ctx.state === 'suspended') ctx.resume(); } catch (e) { ctx = null; }
+    try {
+      if (!ctx) {
+        ctx = new (window.AudioContext || window.webkitAudioContext)();
+        master = ctx.createGain(); master.gain.value = vol(); master.connect(ctx.destination);
+      }
+      if (ctx.state === 'suspended') ctx.resume();
+    } catch (e) { ctx = null; master = null; }
     if (ctx && !voicesPreloaded && S.voicePack) { voicesPreloaded = true; setTimeout(preloadVoices, 0); }
     return ctx;
   }
@@ -438,7 +452,7 @@ body.night {
     g.gain.setValueAtTime(0.0001, c.currentTime + start);
     g.gain.exponentialRampToValueAtTime(vol, c.currentTime + start + 0.02);
     g.gain.exponentialRampToValueAtTime(0.0001, c.currentTime + start + dur);
-    o.connect(g).connect(c.destination);
+    o.connect(g).connect(master);
     o.start(c.currentTime + start); o.stop(c.currentTime + start + dur + 0.05);
   }
   const sfx = {
@@ -529,7 +543,7 @@ body.night {
       if (!c || bufs.some(b => !b)) { ttsSay(text, onEnd); return; }
       let t = c.currentTime + 0.02;
       bufs.forEach((b, i) => {
-        const src = c.createBufferSource(); src.buffer = b; src.connect(c.destination); src.start(t);
+        const src = c.createBufferSource(); src.buffer = b; src.connect(master); src.start(t);
         voiceNodes.push(src);
         // つなぎの間：「。」で終わる台詞のあとは長め、「！」のあとは少し、それ以外は短く
         const prev = VOICE_LINES[parts[i]];
@@ -546,6 +560,7 @@ body.night {
     try {
       speechSynthesis.cancel();
       const u = new SpeechSynthesisUtterance(clean(text));
+      u.volume = vol();
       u.lang = 'ja-JP'; u.rate = RATES[S.rate] || 1; u.pitch = 1;
       if (jaVoice) u.voice = jaVoice;
       u.onend = () => setTimeout(fin, 80); u.onerror = fin;
@@ -593,7 +608,7 @@ body.night {
       let t = c.currentTime + 0.02;
       for (let k = 0; k < times; k++) {
         const src = c.createBufferSource();
-        src.buffer = buf; src.connect(c.destination); src.start(t);
+        src.buffer = buf; src.connect(master); src.start(t);
         cryNodes.push(src);
         t += buf.duration + 0.18;
       }
@@ -1186,7 +1201,9 @@ body.night {
     const rms = Math.sqrt(ss / N) || 1;
     const target = ({ low: .05, mid: .1, high: .17 }[level] || .05) * (def.boost || 1);
     const g = target / rms;
-    for (let i = 0; i < N; i++) out[i] = Math.tanh(out[i] * g);
+    // 全体の音量は波形そのものに掛ける（iPhoneは音声プレーヤーの音量変更を受け付けないため）
+    const mv = vol();
+    for (let i = 0; i < N; i++) out[i] = Math.tanh(out[i] * g) * mv;
     // 継ぎ目のない短い音を約4分ぶんつなげる（スマホのループ再生で入る一瞬の無音を、4分に1回まで減らす）
     const reps = Math.max(1, Math.round(240 / def.sec));
     const long = new Float32Array(N * reps);
@@ -1380,6 +1397,8 @@ body.night {
     if (tab === 'sound') body = `
       <section class="sec">
         <h3>音</h3>
+        <div class="row"><span class="lbl">アプリ全体の音量</span>${seg('masterVol', [[10, '10%'], [30, '30%'], [50, '50%'], [70, '70%'], [100, '100%']])}</div>
+        <p class="help">声・鳴き声・効果音・ねんねの音のすべてに効きます。スマホ本体の音量はそのままで、アプリの音だけを小さくします。</p>
         ${sw('voice', '読み上げの声')}
         ${sw('voicePack', '春日部つむぎの声で話す（録音）')}
         <p class="help">オンにすると、ゲームの台詞を録音した声で話します。録音にない言葉や、オフのときは、スマホの読み上げを使います。声：VOICEVOX:春日部つむぎ</p>
@@ -1420,7 +1439,9 @@ body.night {
     app.querySelectorAll('.seg[data-path] > button').forEach(b => b.onclick = () => {
       const path = b.parentElement.dataset.path;
       setP(path, b.dataset.num === 'true' ? +b.dataset.v : b.dataset.v);
+      if (path === 'masterVol') { audio(); setMasterVol(); }
       save(); sfx.pop(); rerender();
+      if (path === 'masterVol') say('アカは、どれかな？');
       if (path === 'rate') say('この速さで読みます');
     });
     app.querySelectorAll('.switch button').forEach(b => b.onclick = () => {
@@ -1437,7 +1458,7 @@ body.night {
     const vt = document.getElementById('voice-try');
     if (vt) vt.onclick = () => say('こんにちは。これはイヌです。アカは、どれかな？');
     const reset = document.getElementById('reset');
-    if (reset) reset.onclick = () => { const age = S.age; S = clone(DEFAULTS); S.age = age; save(); sfx.pop(); rerender(); };
+    if (reset) reset.onclick = () => { const age = S.age; S = clone(DEFAULTS); S.age = age; setMasterVol(); save(); sfx.pop(); rerender(); };
   }
 
   home();
